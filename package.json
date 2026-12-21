@@ -1,0 +1,11 @@
+{
+  "name": "class-quiz",
+  "private": true,
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "학생·문항·응답 기록을 담는 데이터베이스. 새로 만들기(Create new) 그대로."
+      }
+    }
+  }
+}

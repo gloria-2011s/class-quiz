@@ -1,0 +1,15 @@
+// Cloudflare Workers 설정
+// [Deploy to Cloudflare] 버튼으로 만들면 D1 데이터베이스가 자동으로 만들어져 DB 로 연결됨
+{
+  "name": "class-quiz",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "class-quiz-db","database_id": "82f897f2-0d5e-4386-9e81-edbdb26dcd81" }
+  ]
+}

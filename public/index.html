@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>우리 반 문제 풀이</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/img/logo.png">
+</head>
+<body>
+<header class="top">
+  <h1><img class="logo" src="/img/logo.png" alt="" onerror="this.remove()">우리 반 문제 풀이</h1>
+  <div class="who hidden" id="who"><span id="whoNo"></span><button class="btn small" id="logout">나가기</button></div>
+</header>
+
+<main class="wrap">
+  <!-- 로그인 -->
+  <section id="vLogin" class="login hidden">
+    <div class="card">
+      <img class="art hero" src="/img/login.png" alt="" onerror="this.remove()">
+      <form id="loginForm">
+        <div class="field"><label for="no">내 번호</label>
+          <input id="no" type="text" inputmode="numeric" autocomplete="off" maxlength="3" required></div>
+        <div class="field"><label for="pin">비밀번호 (숫자 4자리)</label>
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" required></div>
+        <button class="btn primary" type="submit">들어가기</button>
+        <p class="note" style="margin-top:12px">처음 들어올 때 넣은 숫자 4자리가 내 비밀번호가 됩니다.</p>
+        <div class="msg" id="loginMsg" role="alert"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- 차시·유형 목록 -->
+  <section id="vList" class="hidden"></section>
+
+  <!-- 문제 -->
+  <section id="vQuiz" class="hidden">
+    <div class="q-head"><button class="btn small" id="back">← 목록</button><span id="qInfo"></span></div>
+    <div class="card" id="qCard"></div>
+  </section>
+</main>
+
+<script src="/figure.js"></script>
+<script src="/student.js"></script>
+</body>
+</html>
