@@ -1,9 +1,10 @@
-# 우리 반 문제 풀이
+# 정보 문제 풀이
 
-학생 답에 따라 다음 문제가 바뀌는 수업용 웹앱.
+학생 답에 따라 다음 문제가 바뀌는 중학교 정보 수업용 웹앱. 여러 학급을 함께 관리.
+[class-quiz-starter](https://github.com/i20091119-ai/class-quiz-starter)를 고쳐 만듦.
 GitHub(코드) + Cloudflare Workers(화면·서버) + D1(기록).
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/i20091119-ai/class-quiz-starter)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gloria-2011s/class-quiz)
 
 ## 세우기
 
@@ -18,10 +19,12 @@ GitHub(코드) + Cloudflare Workers(화면·서버) + D1(기록).
 ## 쓰기
 
 1. `주소/teacher` → 처음 한 번 **교사 암호 정하기** (배포 직후 바로. 먼저 정한 사람이 교사)
-2. 오른쪽 위 '우리 반' 학년
-3. [단원·문항 관리] 예시 단원 넣기 또는 내 단원 파일 올리기 → 차시 열기
-4. [학생] 학생 수
-5. 학생: `주소` → 번호 + 숫자 4자리
+2. [학급·학생] → 학급 만들기 (예: 2학년 1반부터 11반까지) → 반별 끝 번호 고치기
+3. [단원·문항 관리] → 문항 파일(.json) 올리기
+4. 맨 위 '학급'에서 반을 고르고 차시 열기 ('전체 학급'이면 그 학년 모든 반에 한꺼번에)
+5. 학생: `주소` → 학년·반·번호 + 숫자 4자리
+
+이미 쓰던 앱을 이 판으로 바꾼 경우: [설정] › [표 만들기]를 한 번 누른 뒤 학급 만들기. 예전 번호(1번~)로 쌓인 기록은 새 학급에 옮겨지지 않음.
 
 교사 암호를 잊으면: Cloudflare › Workers › class-quiz › Settings › Variables and Secrets › Runtime 에 `TEACHER_PASSWORD`(Secret) 추가 → 그 값이 교사 암호가 됨
 
@@ -42,7 +45,7 @@ GitHub에서 파일을 고쳐 저장(Commit)하면 Cloudflare가 자동으로 �
 
 ## 개인정보
 
-- 학생 이름 저장 안 함. 번호와 비밀번호(암호화)만
+- 학생 이름 저장 안 함. 학년·반·번호와 비밀번호(암호화)만
 - 정답은 D1 에만. 학생 화면으로 보내지 않음
 - 내 문항 파일(.json)은 이 저장소에 올리지 않기 (공개 저장소면 정답이 보임)
 - 교사 암호는 D1 에 해시로만 저장

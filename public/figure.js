@@ -1,6 +1,7 @@
 // 문항의 그림을 그리는 곳. 서버가 보낸 그림 정보(종류와 숫자)만으로 SVG를 만든다.
 // 종류: clock 시계 / ruler 자 / shapes 도형 늘어놓기 / rect 길이가 적힌 사각형 / fraction 분수 그림
 //       table 표 / dotgraph ○그래프 / bargraph 막대그래프 / objects 물건 모음 / sequence 무늬·수 배열
+//       code 프로그램 코드 / blocks 블록 코드 / flow 순서도
 //       groups 묶음 / baseten 수 모형 / numberline 수직선
 (function () {
   const INK = '#111', SUB = '#666', FILL = '#ffd66b', BLUE = '#5b8def', LINE = '#bbb';
@@ -355,7 +356,94 @@
     return svg(items.length * (n * S + 34), n * S + 34, b, items.length * (n * S + 34) * 1.3);
   }
 
-  const DRAW = { linegraph, band, pie, polymove, circle, circles, pictograph, compare, clock, ruler, shapes, rect: rectdim, fraction, table, dotgraph: (f) => graph(f, false), bargraph: (f) => graph(f, true), sequence, objects, groups, baseten, numberline };
+  // ── 프로그램 코드: {type:'code', code:'글자' 또는 ['줄', ...]}. 들여쓰기를 그대로 보여 줌
+  const linesOf = (c) => (Array.isArray(c) ? c : String(c ?? '').split('\n')).map(String);
+  function code(f) {
+    return `<pre class="codebox" role="img" aria-label="프로그램">${linesOf(f.code).map(esc).join('\n')}</pre>`;
+  }
+
+  // ── 블록 코드: {type:'blocks', code:['줄', ...], lists:[{name, items}]}
+  // 띄어쓰기 2칸 = 안쪽 블록, [이름]=변수·목록 칸, (값)=값 칸, <<조건>>=조건 칸
+  const PARTICLE = /^\((?:으|이|을|를|가|은|는)\)/;
+  function blockText(s) {
+    let i = 0;
+    const walk = (end) => {
+      let out = '', buf = '';
+      const flush = () => { if (buf.trim()) out += `<span>${esc(buf.trim())}</span>`; buf = ''; };
+      while (i < s.length) {
+        if (end && s.startsWith(end, i)) { i += end.length; flush(); return out; }
+        const p = PARTICLE.exec(s.slice(i));
+        if (p) { buf += p[0]; i += p[0].length; }
+        else if (s.startsWith('<<', i)) { flush(); i += 2; out += `<span class="b-cond">${walk('>>')}</span>`; }
+        else if (s[i] === '(') { flush(); i++; out += `<span class="b-val">${walk(')')}</span>`; }
+        else if (s[i] === '[') { flush(); i++; out += `<span class="b-var">${walk(']')}</span>`; }
+        else buf += s[i++];
+      }
+      flush();
+      return out;
+    };
+    return walk('');
+  }
+  const kindOf = (t) => (/했을 때|눌렀을 때|받았을 때|시작되었을 때|^함수 정의하기/.test(t) ? 'hat' : /^만일|^아니면|반복|기다리기$/.test(t) ? 'flow'
+    : /정하기$|더하기$|추가하기$|삭제하기$|바꾸기$/.test(t) && !/좌표|크기|모양/.test(t) ? 'data' : /말하기|모양|크기|대답/.test(t) ? 'look' : /움직이기|회전하기|좌표/.test(t) ? 'move' : 'func');
+  function blocks(f) {
+    const rows = linesOf(f.code).filter((l) => l.trim()).map((l) => ({ d: Math.floor((l.length - l.trimStart().length) / 2), t: l.trim() }));
+    let k = 0;
+    const tree = (d) => {
+      let out = '';
+      while (k < rows.length && rows[k].d >= d) {
+        const r = rows[k++], kind = kindOf(r.t);
+        const inner = k < rows.length && rows[k].d > r.d ? `<div class="b-in">${tree(r.d + 1)}</div>` : '';
+        out += `<div class="b ${kind}${inner ? ' wrap-b' : ''}"><div class="b-line">${blockText(r.t)}</div>${inner}</div>`;
+      }
+      return out;
+    };
+    const lists = (f.lists || []).map((L) => `<div class="b-list"><b>${esc(L.name)}</b>${(L.items || []).map((x, n) => `<span><i>${n + 1}</i>${esc(x)}</span>`).join('')}</div>`).join('');
+    return `<div class="blockbox">${lists}${tree(0)}</div>`;
+  }
+
+  // ── 순서도: {type:'flow', steps:[...]}
+  // '시작'·'끝' 둥근 칸, 'in:글'·'out:글' 입출력 칸, '글' 처리 칸, {if, yes, no} 선택, {while, do} 반복
+  function flow(f) {
+    const G = 24, H = 38, F = 14;
+    const tw = (s) => [...String(s)].reduce((a, c) => a + (/[ -~]/.test(c) ? 8 : 14), 0);
+    const line = (pts, arrow = true) => `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${INK}" stroke-width="1.6"${arrow ? ' marker-end="url(#fa)"' : ''}/>`;
+    // 각 조각: l·r = 가운데 줄에서 왼쪽·오른쪽으로 차지하는 폭, h = 높이, draw(x, y) = 가운데 x, 위 y 에 그리기
+    const box = (t) => {
+      const io = /^(in|out):/.exec(t), s = t.replace(/^(in|out):/, ''), end = s === '시작' || s === '끝', w = Math.max(76, tw(s) + (io ? 48 : 28)) / 2;
+      return { l: w, r: w, h: H, draw: (x, y) => (io
+        ? `<polygon points="${x - w + 12},${y} ${x + w},${y} ${x + w - 12},${y + H} ${x - w},${y + H}" fill="#eaf3ff" stroke="${INK}" stroke-width="1.6"/>`
+        : `<rect x="${x - w}" y="${y}" width="${w * 2}" height="${H}" rx="${end ? H / 2 : 3}" fill="${end ? '#f1efe8' : '#fff'}" stroke="${INK}" stroke-width="1.6"/>`) + txt(x, y + H / 2 + 1, s, { size: F }) };
+    };
+    const dia = (t) => { const w = tw(t) / 2 + 34, h = 56; return { w, h, draw: (x, y) => `<polygon points="${x},${y} ${x + w},${y + h / 2} ${x},${y + h} ${x - w},${y + h / 2}" fill="#fff6dc" stroke="${INK}" stroke-width="1.6"/>` + txt(x, y + h / 2 + 1, t, { size: F }) }; };
+    const seq = (steps) => {
+      const ps = (steps || []).map(node);
+      return { l: Math.max(10, ...ps.map((p) => p.l)), r: Math.max(10, ...ps.map((p) => p.r)), h: ps.reduce((a, p) => a + p.h, 0) + Math.max(0, ps.length - 1) * G, n: ps.length,
+        draw: (x, y) => ps.map((p, i) => { const s = (i ? line([[x, y - G], [x, y]]) : '') + p.draw(x, y); y += p.h + G; return s; }).join('') };
+    };
+    const node = (s) => {
+      if (typeof s !== 'object') return box(String(s));
+      if (s.if !== undefined) {
+        const d = dia(s.if), Y = seq(s.yes), N = seq(s.no), dl = Math.max(d.w + 26, Y.r + 12), dr = Math.max(d.w + 54, N.l + 12), top = d.h / 2 + 30, bh = Math.max(Y.h, N.h), h = top + bh + 20;
+        return { l: dl + Y.l, r: dr + N.r, h, draw: (x, y) => {
+          const m = y + d.h / 2, xl = x - dl, xr = x + dr, b = y + top;
+          return d.draw(x, y) + line([[x - d.w, m], [xl, m], [xl, Y.n ? b : y + h]], !!Y.n) + line([[x + d.w, m], [xr, m], [xr, N.n ? b : y + h]], !!N.n)
+            + (Y.n ? Y.draw(xl, b) + line([[xl, b + Y.h], [xl, y + h]], false) : '') + (N.n ? N.draw(xr, b) + line([[xr, b + N.h], [xr, y + h]], false) : '')
+            + line([[xl, y + h], [xr, y + h]], false) + txt(x - d.w - 6, m - 10, '예', { size: 13, bold: true, anchor: 'end' }) + txt(x + d.w + 6, m - 10, '아니요', { size: 13, bold: true, anchor: 'start' });
+        } };
+      }
+      const d = dia(s.while), B = seq(s.do), w = Math.max(d.w, B.l), wr = Math.max(d.w, B.r), h = d.h + G + 8 + B.h + 34;
+      return { l: w + 24, r: wr + 40, h, draw: (x, y) => {
+        const m = y + d.h / 2, b = y + d.h + G + 8, lx = x - w - 18, rx = x + wr + 28, e = b + B.h;
+        return d.draw(x, y) + line([[x, y + d.h], [x, b]]) + B.draw(x, b) + line([[x, e], [x, e + 12], [lx, e + 12], [lx, y - 11], [x - 2, y - 11]])
+          + line([[x + d.w, m], [rx, m], [rx, y + h - 6], [x, y + h - 6], [x, y + h]], false) + txt(x + 14, y + d.h + 12, '예', { size: 13, bold: true }) + txt(x + d.w + 22, m - 10, '아니요', { size: 13, bold: true });
+      } };
+    };
+    const g = seq(f.steps);
+    return svg(Math.ceil(g.l + g.r + 16), Math.ceil(g.h + 16), `<defs><marker id="fa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L8,4L0,8z" fill="${INK}"/></marker></defs>` + g.draw(g.l + 8, 8));
+  }
+
+  const DRAW = { code, blocks, flow, linegraph, band, pie, polymove, circle, circles, pictograph, compare, clock, ruler, shapes, rect: rectdim, fraction, table, dotgraph: (f) => graph(f, false), bargraph: (f) => graph(f, true), sequence, objects, groups, baseten, numberline };
   window.renderFigure = (f) => { try { return f && DRAW[f.type] ? `<div class="figure-wrap">${DRAW[f.type](f)}</div>` : ''; } catch { return ''; } };
   window.FIGURE_TYPES = Object.keys(DRAW);
 })();

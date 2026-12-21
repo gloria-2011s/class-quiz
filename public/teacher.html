@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>교사 화면 · 우리 반 문제 풀이</title>
+<title>교사 화면 · 정보 문제 풀이</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/img/logo.png">
 </head>
 <body>
 <header class="top">
   <h1><img class="logo" src="/img/logo.png" alt="" onerror="this.remove()">교사 화면</h1>
-  <div class="who hidden" id="who"><label class="grade-pick">우리 반 <select id="classGrade"><option value="">전체 학년</option><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option><option value="4">4학년</option><option value="5">5학년</option><option value="6">6학년</option></select></label><a href="/" target="_blank" rel="noopener">학생 화면 열기</a><button class="btn small" id="logout">나가기</button></div>
+  <div class="who hidden" id="who"><label class="grade-pick">학급 <select id="classPick"><option value="">전체 학급</option></select></label><a href="/" target="_blank" rel="noopener">학생 화면 열기</a><button class="btn small" id="logout">나가기</button></div>
 </header>
 
 <main class="wrap wide">
@@ -34,7 +34,7 @@
       <button class="tab on" data-tab="now">차시 현황</button>
       <button class="tab" data-tab="items">문항 분석</button>
       <button class="tab" data-tab="units">단원·문항 관리</button>
-      <button class="tab" data-tab="students">학생</button>
+      <button class="tab" data-tab="students">학급·학생</button>
       <button class="tab" data-tab="setup">설정</button>
     </div>
     <div class="msg" id="mainMsg" role="alert"></div>

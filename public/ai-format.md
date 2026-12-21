@@ -35,7 +35,8 @@
 - 단계 기준: 하 = 직전 차시 수준의 꼴, 중 = 본 차시 표준 꼴, 상 = 응용(빈칸·두 단계·상황)
 - `key`(선택): 다른 단원에서 이 유형을 선수 유형으로 가리킬 때 쓰는 영문 이름
 - `prereq`(선택): 이 유형의 선수 유형 목록. `unit` 은 단원 id, `type` 은 그 유형의 key(또는 제목). 여러 개면 앞에서부터 등록된 것을 씀. 아직 등록 안 된 단원을 적어도 오류 아님(올리면 자동 연결)
-- 단원 id 규칙: `math학년-학기-u단원번호` (예: `math3-1-u1`)
+- 단원 id 규칙: `math학년-학기-u단원번호` (예: `math3-1-u1`), 중학교 정보는 `m-info2-2-u3`
+- `grade` 는 `2학년` 으로 시작해야 2학년 학급에 보임 (학기는 없어도 됨)
 
 ## 문항 ① 변수형 (`"kind": "var"`) — 숫자가 매번 바뀜
 
@@ -95,7 +96,22 @@
 | `circle` | 원(3-2) | `mark`: radius·diameter·both, `label` 길이 글자, `angle` 반지름 방향 |
 | `circles` | 상자 안 원 여러 개(3-2) | `n`, `label`(반지름 글자), `boxlabel`(가로 길이 글자) |
 | `pictograph` | 그림그래프(3-2) | `rows`: `[{"label":"가 마을","v":"=a"}]`, `big`(큰 그림 값, 기본 10), `mid`, `small`, `unit` |
+| `blocks` | 블록 코드(엔트리 꼴) | `code`: 한 줄에 블록 하나. 앞 띄어쓰기 2칸 = 안쪽 블록. `[A]` 변수·리스트 칸, `(5)` 값 칸, `<<조건>>` 조건 칸. `lists`(선택): `[{"name":"점수","items":["{a}",80]}]` |
+| `code` | 파이썬 등 글자 코드 | `code`: 줄 목록 `["for i in range({n}):","    print(i)"]`. 들여쓰기 그대로 보임 |
+| `flow` | 순서도 | `steps`: `"시작"`·`"끝"`, `"in:입력"`, `"out:출력"`, `"처리"`, 선택 `{"if":"조건","yes":[...],"no":[...]}`, 반복 `{"while":"조건","do":[...]}` |
 | `compare` | 비교하기(1학년) | `mode`: length(막대, `loose` 면 끝 안 맞춤)·area(`grid`)·seesaw(`heavy`: left·right)·cup(`water` 0~1), `items`: `[{"label":"가","len":7}]` |
+
+블록 예:
+
+```json
+"figure": { "type": "blocks", "code": [
+  "시작하기 버튼을 클릭했을 때",
+  "[A]를 (0)(으)로 정하기",
+  "({n})번 반복하기",
+  "  [A]에 ({b})만큼 더하기",
+  "만일 <<([A] 값) > (10)>>(이)라면",
+  "  ([A] 값)을(를) 말하기" ] }
+```
 
 도형 `kind`: tri-right, tri-acute, tri-obtuse, tri-iso, rect, square, parallelogram, trapezoid, rhombus, quad, pentagon, hexagon, circle, oval, open-tri, open-quad, curved-tri, curved-quad, segment, ray, line, curve, angle(`deg`), angle-curved, 입체 box(상자)·cylinder(기둥)·ball(공)
 
@@ -122,7 +138,8 @@
 
 - `answer`: 선택형은 정답 보기 번호(1부터), 단답형은 정답 글자. 여러 답 허용: `["6", "여섯"]`
 - 보기 순서는 낼 때마다 섞임
-- 띄어쓰기·쉼표는 무시하고 채점
+- 띄어쓰기·쉼표·대소문자는 무시하고 채점
+- `"match": "code"` (단답형, 선택): 코드를 직접 쓰는 답. 대소문자를 구분하고, 따옴표 종류와 기호 둘레 띄어쓰기만 무시
 
 **쌍둥이 문제**: 같은 유형·같은 단계의 다른 고정형 문항을 냄. 그래서 **고정형은 한 단계에 3문항 이상**(묶음) 권장 — 연속 정답용 2문항 + 쌍둥이용 1문항. 모자라면 이미 푼 문항이 다시 나옴.
 

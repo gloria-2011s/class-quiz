@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>우리 반 문제 풀이</title>
+<title>정보 문제 풀이</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/img/logo.png">
 </head>
 <body>
 <header class="top">
-  <h1><img class="logo" src="/img/logo.png" alt="" onerror="this.remove()">우리 반 문제 풀이</h1>
+  <h1><img class="logo" src="/img/logo.png" alt="" onerror="this.remove()">정보 문제 풀이</h1>
   <div class="who hidden" id="who"><span id="whoNo"></span><button class="btn small" id="logout">나가기</button></div>
 </header>
 
@@ -19,8 +19,10 @@
     <div class="card">
       <img class="art hero" src="/img/login.png" alt="" onerror="this.remove()">
       <form id="loginForm">
-        <div class="field"><label for="no">내 번호</label>
-          <input id="no" type="text" inputmode="numeric" autocomplete="off" maxlength="3" required></div>
+        <div class="field pair"><div><label for="grade">학년</label><select id="grade" required></select></div>
+          <div><label for="cls">반</label><select id="cls" required></select></div></div>
+        <div class="field"><label for="no">번호</label>
+          <input id="no" type="text" inputmode="numeric" autocomplete="off" maxlength="2" required></div>
         <div class="field"><label for="pin">비밀번호 (숫자 4자리)</label>
           <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" required></div>
         <button class="btn primary" type="submit">들어가기</button>

@@ -7,8 +7,13 @@ const store = {
   mem: {},
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// 우리 반 학년에 맞는 단원만 (전체 학년이면 모두)
-const inGrade = (u) => !meta?.class_grade || String(u.grade || '').startsWith(meta.class_grade + '학년');
+// 고른 학급 (209 = 2학년 9반, 0 = 전체 학급). 단원은 그 학급의 학년 것만 보임
+let cls = Number(store.get('tclass')) || 0;
+const cname = (c) => `${Math.floor(c / 100)}학년 ${c % 100}반`;
+const cshort = (c) => `${Math.floor(c / 100)}-${c % 100}`;
+const inGrade = (u) => !cls || String(u.grade || '').startsWith(Math.floor(cls / 100) + '학년');
+// 지금 고른 범위의 학급들 (전체면 그 단원 학년의 모든 반)
+const scopeOf = (u) => (cls ? [cls] : meta.classes.map((c) => c.id).filter((c) => String(u.grade || '').startsWith(Math.floor(c / 100) + '학년')));
 const shownUnits = () => (meta ? meta.units.filter(inGrade) : []);
 const pct = (ok, n) => (n ? Math.round((ok / n) * 100) : 0);
 
@@ -65,10 +70,8 @@ document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => { tab = b.da
 $('refresh').onclick = () => render();
 $('lessonSel').onchange = () => { store.set('lesson', $('lessonSel').value); render(); };
 $('dlgClose').onclick = () => $('dlg').close();
-$('classGrade').onchange = async () => {
-  try { await api('/set-grade', { grade: $('classGrade').value }); await loadMeta(); render(); }
-  catch (err) { say(err.message); }
-};
+$('classPick').onchange = () => pickClass(Number($('classPick').value));
+async function pickClass(c) { cls = c; store.set('tclass', c); await loadMeta(); render(); }
 
 async function start() {
   $('vLogin').classList.add('hidden'); $('vMain').classList.remove('hidden'); $('who').classList.remove('hidden');
@@ -76,17 +79,19 @@ async function start() {
   timer = setInterval(() => { if ($('auto').checked && (tab === 'now' || tab === 'items') && !$('dlg').open && !document.hidden) render(true); }, 10000);
   await loadMeta();
   if (!meta) tab = 'setup';
+  else if (!meta.classes.length) tab = 'students';
   else if (!meta.units.length) tab = 'units';
   render();
 }
 
 async function loadMeta() {
   try {
-    meta = await api('/units');
+    meta = await api('/units' + (cls ? '?class=' + cls : ''));
+    if (cls && !meta.classes.some((c) => c.id === cls)) { cls = 0; store.set('tclass', 0); }
     const sel = $('lessonSel'), keep = store.get('lesson');
-    $('classGrade').value = meta.class_grade || '';
+    $('classPick').innerHTML = '<option value="">전체 학급</option>' + meta.classes.map((c) => `<option value="${c.id}" ${c.id === cls ? 'selected' : ''}>${cname(c.id)}</option>`).join('');
     sel.innerHTML = shownUnits().map((u) => `<optgroup label="${esc(u.grade)} ${esc(u.title)}">${u.lessons.map((l) =>
-      `<option value="${l.id}">${l.no}차시 ${esc(l.title)}${l.open ? '' : ' (잠금)'}</option>`).join('')}</optgroup>`).join('');
+      `<option value="${l.id}">${l.no}차시 ${esc(l.title)}${(cls ? l.open_classes.includes(cls) : l.open_classes.length) ? '' : ' (잠금)'}</option>`).join('')}</optgroup>`).join('');
     if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
     say('');
   } catch (err) { meta = null; say(err.message); }
@@ -108,7 +113,7 @@ async function render(quiet) {
 const needData = (pane) => {
   if (!meta) { $(pane).innerHTML = '<div class="card">먼저 [설정] 탭에서 표 만들기를 실행.</div>'; return true; }
   if (!meta.units.length) { $(pane).innerHTML = '<div class="card">등록된 단원이 없음. [단원·문항 관리] 탭에서 문항 파일 올리기.</div>'; return true; }
-  if (!shownUnits().length) { $(pane).innerHTML = `<div class="card">${esc(meta.class_grade)}학년 단원이 없음. 위쪽 '우리 반'에서 학년을 바꾸거나 그 학년 문항 파일 올리기.</div>`; return true; }
+  if (!shownUnits().length) { $(pane).innerHTML = `<div class="card">${Math.floor(cls / 100)}학년 단원이 없음. 위쪽 '학급'을 바꾸거나 그 학년 문항 파일 올리기.</div>`; return true; }
   return false;
 };
 
@@ -126,14 +131,15 @@ const statusText = (p, names) => {
 
 async function renderNow() {
   if (needData('tNow')) return;
-  const d = (lastOverview = await api('/overview?lesson_id=' + $('lessonSel').value));
+  if (!cls) return renderAll();
+  const d = (lastOverview = await api(`/overview?lesson_id=${$('lessonSel').value}&class=${cls}`));
   const pm = {}, rm = {};
   d.progress.forEach((p) => (pm[p.student_id + ':' + p.type_id] = p));
   d.responses.forEach((r) => (rm[r.student_id + ':' + r.type_id] ||= []).push(r));
   const started = new Set(d.progress.map((p) => p.student_id));
   const helps = d.progress.filter((p) => p.status === 'help');
   const allDone = d.students.filter((s) => d.types.length && d.types.every((t) => pm[s + ':' + t.id]?.status === 'done')).length;
-  const first = d.responses.filter((r) => !r.is_twin), twin = d.responses.filter((r) => r.is_twin);
+  const first = d.responses.filter((r) => !r.is_twin && !r.pre), twin = d.responses.filter((r) => r.is_twin);
   $('tNow').innerHTML = `
     <div class="summary">
       <div class="stat"><b>${started.size} / ${d.students.length}</b><span>시작한 학생</span></div>
@@ -149,14 +155,26 @@ async function renderNow() {
       </div>
       <div class="table-wrap"><table>
         <thead><tr><th class="num">번호</th>${d.types.map((t) => `<th>${esc(t.title)}</th>`).join('')}</tr></thead>
-        <tbody>${d.students.map((s) => `<tr class="clickable" data-s="${s}"><td class="num"><b>${s}</b></td>${d.types.map((t) => {
+        <tbody>${d.students.map((s) => `<tr class="clickable" data-s="${s}"><td class="num"><b>${s % 100}</b></td>${d.types.map((t) => {
           const p = pm[s + ':' + t.id], rs = rm[s + ':' + t.id] || [];
           if (!p) return '<td class="note">–</td>';
           return `<td class="${p.status === 'help' ? 'help-cell' : ''}"><div class="cell-status ${p.status}">${statusText(p, d.level_name)}</div><div class="path">${rs.map((r) => stepHtml(r, d.level_name)).join('')}</div></td>`;
-        }).join('')}</tr>`).join('') || `<tr><td colspan="${d.types.length + 1}">등록된 학생이 없음. [학생] 탭에서 학생 수 입력.</td></tr>`}</tbody>
+        }).join('')}</tr>`).join('') || `<tr><td colspan="${d.types.length + 1}">등록된 학생이 없음. [학급·학생] 탭에서 학생 수 입력.</td></tr>`}</tbody>
       </table></div>
     </div>`;
   $('tNow').querySelectorAll('tr.clickable').forEach((tr) => (tr.onclick = () => studentLog(Number(tr.dataset.s))));
+  say('');
+}
+
+// 전체 학급: 고른 차시의 반별 요약. 반을 누르면 그 반 현황으로
+async function renderAll() {
+  const d = await api('/class-summary?lesson_id=' + $('lessonSel').value);
+  $('tNow').innerHTML = `<div class="card"><h2>반별 현황 <span class="note">반을 누르면 그 반의 학생별 풀이 경로를 볼 수 있음</span></h2>
+    <div class="table-wrap"><table><thead><tr><th>학급</th><th class="num">차시</th><th class="num">시작한 학생</th><th class="num">모든 유형 완료</th><th class="num">도움 필요</th><th>첫 시도 정답률</th></tr></thead>
+    <tbody>${d.classes.map((c) => `<tr class="clickable" data-c="${c.id}"><td><b>${cname(c.id)}</b></td><td class="num">${c.open ? '열림' : '<span class="note">잠금</span>'}</td><td class="num">${c.started} / ${c.size}</td>
+      <td class="num">${c.done}</td><td class="num ${c.help ? 'help-cell' : ''}">${c.help}</td><td>${c.n ? `<span class="meter"><i style="width:${pct(c.ok, c.n)}%"></i></span>${pct(c.ok, c.n)}% <span class="note">(${c.ok}/${c.n})</span>` : '<span class="note">–</span>'}</td></tr>`).join('')
+      || '<tr><td colspan="6">학급이 없음. [학급·학생] 탭에서 학급 만들기.</td></tr>'}</tbody></table></div></div>`;
+  $('tNow').querySelectorAll('[data-c]').forEach((tr) => (tr.onclick = () => pickClass(Number(tr.dataset.c))));
   say('');
 }
 
@@ -165,7 +183,7 @@ function studentLog(s) {
   const rs = d.responses.filter((r) => r.student_id === s);
   const tname = Object.fromEntries(d.types.map((t) => [t.id, t.title]));
   const pm = Object.fromEntries(d.progress.filter((p) => p.student_id === s).map((p) => [p.type_id, p]));
-  $('dlgBody').innerHTML = `<h2 style="margin-top:0">${s}번 풀이 기록</h2>
+  $('dlgBody').innerHTML = `<h2 style="margin-top:0">${cname(Math.floor(s / 100))} ${s % 100}번 풀이 기록</h2>
     <div class="row" style="margin-bottom:10px">${d.types.filter((t) => pm[t.id]).map((t) =>
       `<button class="btn small" data-reopen="${t.id}">「${esc(t.title)}」 처음부터 다시 풀게 하기</button>`).join('')}</div>
     <div class="table-wrap"><table><thead><tr><th>유형</th><th class="num">단계</th><th>문제</th><th>학생 답</th><th>정답</th><th class="num">정오</th><th>오개념</th></tr></thead>
@@ -181,10 +199,10 @@ function studentLog(s) {
 // ── 문항 분석
 async function renderItems() {
   if (needData('tItems')) return;
-  const d = await api('/items?lesson_id=' + $('lessonSel').value);
+  const d = await api(`/items?lesson_id=${$('lessonSel').value}&class=${cls || ''}`);
   const rate = (x) => (x.n ? `<span class="meter"><i style="width:${pct(x.ok, x.n)}%"></i></span>${pct(x.ok, x.n)}% <span class="note">(${x.ok}/${x.n})</span>` : '<span class="note">–</span>');
   $('tItems').innerHTML = `
-    <div class="card"><h2>많이 나온 오개념</h2>
+    <div class="card"><h2>많이 나온 오개념 <span class="note">${cls ? cname(cls) : '전체 학급'}</span></h2>
       ${d.tags.length ? `<div class="table-wrap"><table><thead><tr><th>오개념 꼬리표</th><th>유형</th><th class="num">횟수</th><th class="num">학생 수</th></tr></thead>
       <tbody>${d.tags.map((t) => `<tr><td><b>${esc(t.tag)}</b></td><td>${esc(t.type_title)}</td><td class="num">${t.n}</td><td class="num">${t.students}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">아직 꼬리표가 붙은 오답이 없음.</p>'}
@@ -192,7 +210,7 @@ async function renderItems() {
     <div class="card"><h2>문항별 정답률</h2>
       <div class="table-wrap"><table><thead><tr><th>유형</th><th class="num">단계</th><th class="num">형식</th><th>문제</th><th>첫 시도</th><th>쌍둥이 재도전</th></tr></thead>
       <tbody>${d.items.map((i) => `<tr><td>${esc(i.type_title)}</td><td class="num">${i.level}</td><td class="num">${i.kind === 'var' ? '변수형' : '고정형'}</td>
-        <td>${esc(i.question)}</td><td>${rate(i.first)}</td><td>${rate(i.twin)}</td></tr>`).join('')}</tbody></table></div>
+        <td>${esc(i.question)}${i.figure ? `<div class="fig-small">${renderFigure(i.figure)}</div>` : ''}</td><td>${rate(i.first)}</td><td>${rate(i.twin)}</td></tr>`).join('')}</tbody></table></div>
     </div>`;
   say('');
 }
@@ -210,15 +228,15 @@ function renderUnits() {
       <div id="upMsg" style="margin-top:10px"></div>
     </div>
     <div class="card"><h2>예시 단원</h2>
-      <p class="note">3학년 1학기 1. 덧셈과 뺄셈 (8차시, 문항 포함). 앱 작동 확인용.</p>
+      <p class="note">초등 수학 3학년 1학기 1. 덧셈과 뺄셈 (8차시, 문항 포함). 형식 참고용이라 2학년 학생에게는 보이지 않음.</p>
       <div class="row"><button class="btn" id="sample">예시 단원 넣기</button><span id="sampleMsg" class="note"></span></div>
     </div>
     <div class="card"><h2>AI 요청문 만들기</h2>
       <p class="note">학교급·교과·단원을 적고 [요청문 복사] → ChatGPT·Gemini 등 AI 대화창에 붙여 넣기 → AI 답의 JSON 을 복사해 위 붙여 넣기 칸에. 수학이 아닌 교과도 됨(보기 고르기·단답 위주).</p>
       <div class="ai-form">
-        <label>학교급 <select id="aiLevel"><option value="초">초등학교</option><option value="중">중학교</option><option value="고">고등학교</option></select></label>
-        <label>교과 <input id="aiSubject" type="text" value="수학" style="width:110px"></label>
-        <label>학년·학기 <select id="aiGrade">${[1, 2, 3, 4, 5, 6].flatMap((g) => [1, 2].map((t) => `<option value="${g}-${t}" ${meta.class_grade == g && t === 1 ? 'selected' : ''}>${g}학년 ${t}학기</option>`)).join('')}</select></label>
+        <label>학교급 <select id="aiLevel"><option value="초">초등학교</option><option value="중" selected>중학교</option><option value="고">고등학교</option></select></label>
+        <label>교과 <input id="aiSubject" type="text" value="정보" style="width:110px"></label>
+        <label>학년·학기 <select id="aiGrade">${[1, 2, 3, 4, 5, 6].flatMap((g) => [1, 2].map((t) => `<option value="${g}-${t}" ${g === 2 && t === 1 ? 'selected' : ''}>${g}학년 ${t}학기</option>`)).join('')}</select></label>
         <label>단원 번호 <input id="aiNo" type="number" min="1" max="9" value="1" style="width:80px"></label>
         <label style="flex:1">단원 이름 <input id="aiTitle" type="text" placeholder="예: 곱셈"></label>
       </div>
@@ -229,8 +247,9 @@ function renderUnits() {
       <div class="row" style="margin-top:8px"><button class="btn primary" id="aiCopy">요청문 복사</button><span id="aiMsg" class="note"></span></div>
       <textarea id="aiOut" rows="6" class="hidden" readonly style="margin-top:8px;font-size:12px"></textarea>
     </div>
-    <div class="card"><h2>등록된 단원 <span class="note">(${meta.class_grade ? meta.class_grade + '학년 ' + shownUnits().length + '개 단원 / ' : ''}전체 ${meta.units.length}개 단원, ${meta.item_count}문항)</span></h2>
-      ${meta.class_grade && shownUnits().length < meta.units.length ? `<p class="note">다른 학년 단원 ${meta.units.length - shownUnits().length}개는 숨김. 위쪽 '우리 반'에서 전체 학년을 고르면 보임. 학생 화면에는 ${meta.class_grade}학년 차시만 나감 (선수 유형 준비 문제는 아래 학년 것도 나감).</p>` : ''}
+    <div class="card"><h2>등록된 단원 <span class="note">(${cls ? Math.floor(cls / 100) + '학년 ' + shownUnits().length + '개 단원 / ' : ''}전체 ${meta.units.length}개 단원, ${meta.item_count}문항)</span></h2>
+      <div class="notice"><b>지금 여는 대상: ${cls ? cname(cls) : '전체 학급'}</b> — 다른 반에 열려면 맨 위 '학급'에서 바꾸기</div>
+      ${!meta.classes.length ? '<p class="msg">학급이 없어 차시를 열 수 없음. [학급·학생] 탭에서 먼저 학급 만들기.</p>' : ''}
       ${shownUnits().map((u) => `<div class="unit-box">
         <div class="row" style="justify-content:space-between"><h3>${esc(u.grade)} ${esc(u.subject)} · ${esc(u.title)}</h3>
           <span class="row"><button class="btn small" data-all="${u.id}" data-open="1">모두 열기</button><button class="btn small" data-all="${u.id}" data-open="0">모두 잠금</button>
@@ -239,7 +258,7 @@ function renderUnits() {
         ${u.lessons.map((l) => `<div class="lesson-row"><span><b>${l.no}차시</b> ${esc(l.title)} <span class="note">— ${l.types.map((t) => `${esc(t.title)}(${t.n})`).join(', ')}</span>
           ${l.types.filter((t) => t.prereq_view.length).map((t) => `<div class="note prereq-line">↳ ${esc(t.title)}의 선수 유형: ${t.prereq_view.map((v) =>
             v.ok ? `<b>${esc(v.title)}</b>` : `<span class="miss">${esc(v.unit)} / ${esc(v.type)} (미등록)</span>`).join(', ')}</div>`).join('')}</span>
-          <label class="switch" style="margin:0"><input type="checkbox" data-lesson="${l.id}" ${l.open ? 'checked' : ''}> 열림</label></div>`).join('')}
+          <span class="open-box"><label class="switch" style="margin:0"><input type="checkbox" data-lesson="${l.id}" data-u="${u.id}" ${scopeOf(u).length && scopeOf(u).every((c) => l.open_classes.includes(c)) ? 'checked' : ''}> 열림</label><span class="note">${l.open_classes.length ? '열린 반: ' + l.open_classes.map(cshort).join(', ') : '모든 반 잠금'}</span></span></div>`).join('')}
       </div>`).join('') || '<p class="note">아직 없음.</p>'}
     </div>`;
   $('up').onclick = () => upload('file');
@@ -258,14 +277,14 @@ function renderUnits() {
     if (k === 'aiLevel' || k === 'aiSubject') aiLevelSync();
     store.set('aiForm', JSON.stringify(Object.fromEntries(AI_F.map((x) => [x, $(x).value]))));
   }));
-  $('tUnits').querySelectorAll('[data-lesson]').forEach((c) => (c.onchange = async () => { await api('/lesson-open', { lesson_id: Number(c.dataset.lesson), open: c.checked }); await loadMeta(); }));
+  $('tUnits').querySelectorAll('[data-lesson]').forEach((c) => (c.onchange = async () => { await api('/lesson-open', { lesson_ids: [Number(c.dataset.lesson)], class_ids: scopeOf(meta.units.find((x) => x.id === c.dataset.u)), open: c.checked }); render(); }));
   $('tUnits').querySelectorAll('[data-all]').forEach((b) => (b.onclick = async () => {
     const u = meta.units.find((x) => x.id === b.dataset.all);
-    for (const l of u.lessons) await api('/lesson-open', { lesson_id: l.id, open: b.dataset.open === '1' });
+    await api('/lesson-open', { lesson_ids: u.lessons.map((l) => l.id), class_ids: scopeOf(u), open: b.dataset.open === '1' });
     render();
   }));
   $('tUnits').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
-    if (!confirm('이 단원의 문항과 학생 응답 기록이 모두 지워짐. 계속?')) return;
+    if (!confirm('이 단원의 문항과 모든 반의 학생 응답 기록이 지워짐. 계속?')) return;
     await api('/delete-unit', { unit_id: b.dataset.del }); render();
   }));
 }
@@ -274,7 +293,7 @@ function renderUnits() {
 function aiLevelSync() {
   const level = $('aiLevel').value, math = ($('aiSubject').value.trim() || '수학') === '수학';
   const max = level === '초' ? 6 : 3, sel = $('aiGrade'), prev = sel.value;
-  const want = level === '초' && meta?.class_grade ? `${meta.class_grade}-1` : '1-1';
+  const want = cls ? `${Math.floor(cls / 100)}-1` : '1-1';
   sel.innerHTML = Array.from({ length: max }, (_, i) => i + 1).flatMap((g) => [1, 2].map((t) => `<option value="${g}-${t}">${g}학년 ${t}학기</option>`)).join('');
   sel.value = [...sel.options].some((o) => o.value === prev) ? prev : want;
   const EX = {
@@ -321,7 +340,7 @@ async function upload(from) {
         if ((r.warnings || []).length) out.push(`<div class="notice"><b>${esc(f.name)} — 확인할 것 ${r.warnings.length}개</b> (등록은 됨. 문항을 고치려면 이 내용을 AI에게 붙여 넣고 고친 전체 JSON 을 받아 다시 올리기)<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>`);
       } catch (e) {
         if (e.status === 409) {
-          if (!many && confirm('같은 단원(id)이 이미 있음. 교체하면 그 단원의 학생 응답 기록도 지워짐. 교체?')) return send(true);
+          if (!many && confirm('같은 단원(id)이 이미 있음. 교체하면 그 단원의 모든 반 학생 응답 기록과 차시 열림이 지워짐. 교체?')) return send(true);
           out.push(`<p class="note">${esc(f.name)}: 같은 단원이 이미 있어 건너뜀 (교체하려면 이 파일만 따로 올리기)</p>`); return;
         }
         out.push(`<pre class="err">${esc(f.name)}: ${esc(e.message)}\n${(e.data?.details || []).map(esc).join('\n')}\n\nAI에게 이 오류 문구를 그대로 붙여 넣고 고쳐 달라고 요청.</pre>`);
@@ -372,7 +391,8 @@ ${lines.map((l, i) => `- ${i + 1}차시 ${l}`).join('\n')}
 3. 글로 묻는 문항은 고정형(fixed). 같은 단계에 서로 다른 문항 3개 이상.
 4. mistakes 에는 학생이 자주 보이는 오류. 오류 값이 정답과 같아지지 않게 where 로 막을 것. tag 는 교사가 읽고 바로 지도할 수 있는 말.
 5. hint 는 ${LV} ${g}학년 학생 눈높이의 말투. 정답은 쓰지 않음.${isMath ? '' : `
-※ ${subject} 교과: 숫자 계산이 아닌 문항은 고정형으로. 보기 고르기(choices)나 짧은 단답(answer 글자)으로 만들고, 단답 정답은 학생이 쓸 만한 다른 표기도 answer 배열에 함께 넣을 것.`}
+※ ${subject} 교과: 숫자 계산이 아닌 문항은 고정형으로. 보기 고르기(choices)나 짧은 단답(answer 글자)으로 만들고, 단답 정답은 학생이 쓸 만한 다른 표기도 answer 배열에 함께 넣을 것.${subject === '정보' ? `
+※ 프로그램이 나오는 문항은 figure 의 blocks(블록)·code(파이썬)·flow(순서도)로 보여 주고, 실행 결과가 숫자이면 변수형(var)으로 만들 것. 코드를 직접 쓰는 단답은 "match": "code" 를 넣을 것.` : ''}`}
 6. 교과서·문제집 문항을 그대로 옮기지 말고 새로 만들 것.
 7. prereq(선수 유형)는 넣지 말 것.
 8. 식에는 형식 문서에 적힌 연산·함수만 사용.
@@ -396,26 +416,39 @@ ${JSON.stringify(ex.example, null, 1)}
 function renderStudents() {
   if (!meta) { $('tStudents').innerHTML = '<div class="card">먼저 [설정] 탭에서 표 만들기를 실행.</div>'; return; }
   $('tStudents').innerHTML = `
-    <div class="card"><h2>학생 수</h2>
-      <p class="note">이름은 저장하지 않음. 학생은 번호와 스스로 정한 숫자 4자리로 들어옴.</p>
-      <div class="row"><input type="number" id="cnt" min="0" max="200" value="${meta.students.length}" style="width:110px"><span>명 (1번 ~ 끝 번호)</span><button class="btn primary" id="setCnt">적용</button></div>
+    <div class="card"><h2>학급 만들기</h2>
+      <p class="note">이름은 저장하지 않음. 학생은 학년·반·번호와 스스로 정한 숫자 4자리로 들어옴.</p>
+      <div class="row"><label class="inl"><input type="number" id="mkG" min="1" max="6" value="2">학년</label><label class="inl"><input type="number" id="mkA" min="1" max="30" value="1">반부터</label>
+        <label class="inl"><input type="number" id="mkB" min="1" max="30" value="11">반까지</label><label class="inl">한 반 <input type="number" id="mkN" min="1" max="60" value="30">명</label><button class="btn primary" id="mkC">만들기</button></div>
+      ${meta.classes.length ? `<h3>반별 학생 수</h3><div class="students">${meta.classes.map((c) => `<div class="stu"><b>${cname(c.id)}</b><span class="row"><input type="number" min="0" max="60" value="${c.size}" data-size="${c.id}" data-old="${c.size}" aria-label="${cname(c.id)} 학생 수">명</span></div>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="saveC">바뀐 학생 수 저장</button><span class="note">끝 번호로 적기 (결번이 있어도 됨). 0명으로 저장하면 그 반 삭제.</span></div>` : ''}
     </div>
-    <div class="card"><h2>비밀번호</h2>
+    <div class="card"><h2>비밀번호 <span class="note">${cls ? cname(cls) : ''}</span></h2>
+      ${cls ? '' : "<p><b>맨 위 '학급'에서 반을 고르면</b> 그 반 학생의 비밀번호를 초기화할 수 있음.</p>"}
       <p class="note">초기화하면 그 학생이 다음에 넣는 숫자 4자리가 새 비밀번호가 됨.</p>
-      <div class="students">${meta.students.map((s) => `<div class="stu"><span><b>${s.id}번</b> <span class="note">${s.fails >= 10 ? '잠김' : s.has_pin ? '설정됨' : '미설정'}</span></span>
+      <div class="students">${meta.students.map((s) => `<div class="stu"><span><b>${s.id % 100}번</b> <span class="note">${s.fails >= 10 ? '잠김' : s.has_pin ? '설정됨' : '미설정'}</span></span>
         ${s.has_pin || s.fails ? `<button class="btn small" data-reset="${s.id}">초기화</button>` : ''}</div>`).join('')}</div>
     </div>
-    <div class="card"><h2>응답 기록</h2><button class="btn" id="exp">응답 기록 내려받기 (엑셀용 CSV)</button></div>`;
-  $('setCnt').onclick = async () => {
-    const n = Number($('cnt').value);
-    if (n < meta.students.length && !confirm(`${n + 1}번 이후 학생과 그 기록이 지워짐. 계속?`)) return;
-    try { await api('/roster', { count: n }); render(); } catch (e) { say(e.message); }
+    <div class="card"><h2>응답 기록</h2><button class="btn" id="exp">${cls ? cname(cls) : '전체 학급'} 응답 기록 내려받기 (엑셀용 CSV)</button></div>`;
+  const save = async (list) => { try { await api('/set-classes', { list }); await loadMeta(); render(); } catch (e) { say(e.message); } };
+  $('mkC').onclick = () => {
+    const [g, a, b, n] = ['mkG', 'mkA', 'mkB', 'mkN'].map((k) => Number($(k).value)), have = new Set(meta.classes.map((c) => c.id)), list = [];
+    for (let c = a; c <= b; c++) if (!have.has(g * 100 + c)) list.push({ id: g * 100 + c, size: n });
+    if (!list.length) return say('새로 만들 반이 없음. 학생 수는 아래 칸에서 바꾸기.');
+    save(list);
+  };
+  if ($('saveC')) $('saveC').onclick = () => {
+    const ch = [...document.querySelectorAll('[data-size]')].filter((x) => x.value !== '' && x.value !== x.dataset.old).map((x) => ({ id: Number(x.dataset.size), size: Number(x.value), old: Number(x.dataset.old) }));
+    if (!ch.length) return say('바뀐 학생 수가 없음');
+    const cut = ch.filter((x) => x.size < x.old);
+    if (cut.length && !confirm(cut.map((x) => (x.size ? `${cname(x.id)}: ${x.size + 1}번부터` : `${cname(x.id)}: 반 전체`)).join('\n') + '\n학생과 풀이 기록이 지워짐. 계속?')) return;
+    save(ch.map(({ id, size }) => ({ id, size })));
   };
   $('tStudents').querySelectorAll('[data-reset]').forEach((b) => (b.onclick = async () => { await api('/reset-pin', { student_id: Number(b.dataset.reset) }); render(); }));
   $('exp').onclick = async () => {
-    const res = await api('/export', null, true);
+    const res = await api('/export?class=' + (cls || ''), null, true);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(await res.blob()); a.download = 'responses.csv'; a.click();
+    a.href = URL.createObjectURL(await res.blob()); a.download = `응답기록_${cls ? cshort(cls) : '전체'}.csv`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
 }

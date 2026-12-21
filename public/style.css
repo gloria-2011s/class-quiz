@@ -76,12 +76,12 @@ label { font-size: 14px; font-weight: 700; display: block; margin-bottom: 6px; }
 /* 학생: 문제 */
 .q-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; color: var(--sub); margin-bottom: 14px; }
 .twin-badge { display: inline-block; font-size: 13px; font-weight: 700; color: var(--warn); background: var(--warn-bg); padding: 3px 10px; border-radius: 99px; margin-bottom: 10px; }
-.prompt { font-size: 26px; font-weight: 700; line-height: 1.45; margin: 6px 0 22px; white-space: pre-line; }
+.prompt { font-size: 21px; font-weight: 700; line-height: 1.55; margin: 6px 0 18px; white-space: pre-wrap; }
 .answer-row { display: flex; gap: 10px; align-items: center; }
 .answer-row input { flex: 1; min-width: 0; font-size: 26px; min-height: 60px; text-align: center; }
 .answer-row .unit { font-size: 22px; font-weight: 700; }
 .choices { display: grid; gap: 10px; }
-.choice { text-align: left; min-height: 56px; padding: 12px 16px; font-size: 20px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; }
+.choice { text-align: left; min-height: 56px; padding: 12px 16px; font-size: 18px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; }
 .choice { border-radius: 12px; }
 .choice:hover:not(:disabled) { border-color: var(--brand); }
 .choice.on { border-color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1.5px var(--brand); }
@@ -127,7 +127,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: #fafaf8; }
 dialog { border: 1.5px solid var(--ink); border-radius: 12px; padding: 20px; max-width: min(820px, 94vw); width: 100%; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 pre.err { background: var(--no-bg); color: var(--no); padding: 12px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; }
-@media (max-width: 520px) { .prompt { font-size: 22px; } .top h1 { font-size: 16px; } }
+@media (max-width: 520px) { .prompt { font-size: 19px; } .top h1 { font-size: 16px; } }
 @media print { .top, .tabs, .btn { display: none !important; } body { background: #fff; } }
 
 /* 준비 문제(선수 유형) */
@@ -166,3 +166,43 @@ svg.figure { display: block; width: 100%; height: auto; }
 .ai-form label { display: flex; flex-direction: column; gap: 4px; margin: 0; }
 
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border: 1px solid var(--line, #ddd); border-radius: 10px; }
+
+/* 학급 고르기 */
+.field.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.login select { width: 100%; font-size: 20px; min-height: 56px; }
+
+/* 프로그램 코드 */
+.codebox { margin: 0; padding: 14px 18px; border-radius: 10px; background: #1f2636; color: #f2f4f8; font: 500 17px/1.6 "D2Coding", Consolas, Menlo, "Noto Sans Mono CJK KR", monospace; white-space: pre; overflow-x: auto; text-align: left; tab-size: 4; }
+
+/* 블록 코드 */
+.blockbox { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 16px; font-weight: 700; text-align: left; overflow-x: auto; max-width: 100%; padding: 2px; }
+.b { --c: #54616f; display: inline-block; background: var(--c); color: #fff; border-radius: 9px; }
+.b.hat { --c: #1d7a52; border-radius: 18px 18px 9px 9px; }
+.b.flow { --c: #1c6f8c; } .b.data { --c: #8a3f9e; } .b.look { --c: #b3423f; } .b.move { --c: #5a4fc0; } .b.func { --c: #9c5a12; }
+.b-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 12px; min-height: 38px; }
+.b.wrap-b { padding-bottom: 9px; }
+.b-in { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-left: 16px; padding: 4px 0 4px 4px; background: var(--card); border-radius: 8px 0 0 8px; }
+.b-val, .b-cond, .b-var { display: inline-flex; align-items: center; gap: 5px; padding: 1px 10px; min-height: 26px; }
+.b-val { background: #fff; color: #1d2433; border-radius: 99px; }
+.b-val .b-val { background: #e9ecf2; }
+.b-cond { background: #ffeebd; color: #1d2433; border-radius: 5px; }
+.b-cond .b-cond { background: #ffdf8a; }
+.b-var { background: #2b3242; color: #fff; border-radius: 5px; }
+.b-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--ink); }
+.b-list b { margin-right: 4px; }
+.b-list span { border: 1.5px solid var(--line); border-radius: 7px; padding: 2px 10px 2px 6px; background: #fff; }
+.b-list i { font-style: normal; font-weight: 500; font-size: 12px; color: var(--sub); margin-right: 6px; }
+.fig-small .codebox, .fig-small .blockbox { font-size: 12px; }
+.fig-small .b-line { min-height: 26px; padding: 3px 8px; } .fig-small .b-val, .fig-small .b-cond, .fig-small .b-var { min-height: 18px; padding: 0 6px; }
+@media (max-width: 520px) { .blockbox { font-size: 14px; } .b-line { padding: 5px 9px; } .codebox { font-size: 15px; padding: 12px; } }
+
+/* 교사: 학급 */
+.inl { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.inl input, .stu input[type=number] { width: 72px; min-height: 38px; }
+.open-box { display: flex; flex-direction: column; align-items: flex-end; flex: none; max-width: 45%; text-align: right; }
+
+.b-val, .b-cond, .b-var, .b-line > span { white-space: nowrap; }
+.fig-small { max-width: 420px; }
+.students:has([data-size]) { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.stu .row { flex-wrap: nowrap; } .stu b { white-space: nowrap; }
+@media (max-width: 520px) { .b-cond, .b-val { flex-wrap: wrap; padding: 2px 7px; } .b-line { gap: 4px; } }

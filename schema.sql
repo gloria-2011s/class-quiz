@@ -33,5 +33,11 @@ CREATE INDEX IF NOT EXISTS idx_resp_student ON responses (student_id, type_id);
 
 CREATE INDEX IF NOT EXISTS idx_items_type ON items (type_id);
 
--- 설정 (k='grade': 우리 반 학년)
+-- 설정
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+
+-- 학급 (id = 학년*100+반), 학급별로 열린 차시
+CREATE TABLE IF NOT EXISTS classes (id INTEGER PRIMARY KEY, size INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS lesson_open (lesson_id INTEGER, class_id INTEGER, PRIMARY KEY (lesson_id, class_id));
+CREATE INDEX IF NOT EXISTS idx_resp_type ON responses (type_id, student_id);
+CREATE INDEX IF NOT EXISTS idx_prog_type ON progress (type_id);

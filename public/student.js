@@ -24,18 +24,32 @@ function show(view) {
   for (const v of ['vLogin', 'vList', 'vQuiz']) $(v).classList.toggle('hidden', v !== view);
   const inside = view !== 'vLogin';
   $('who').classList.toggle('hidden', !inside);
-  if (inside) $('whoNo').textContent = store.get('no') + '번';
+  if (inside) $('whoNo').textContent = store.get('who') || '';
 }
-function logout() { store.del('token'); store.del('no'); show('vLogin'); $('pin').value = ''; }
+function logout() { store.del('token'); store.del('who'); show('vLogin'); $('pin').value = ''; $('no').value = ''; loadClasses(); }
 $('logout').onclick = logout;
 
 // ── 로그인
+let classes = [];
+async function loadClasses() {
+  try { classes = (await api('/classes')).classes; } catch { classes = []; }
+  if (!classes.length) { $('loginMsg').textContent = '아직 학급이 없습니다. 선생님께 말하세요.'; return; }
+  const keep = $('grade').value;
+  $('grade').innerHTML = [...new Set(classes.map((c) => Math.floor(c / 100)))].map((g) => `<option value="${g}">${g}학년</option>`).join('');
+  if (keep) $('grade').value = keep;
+  fillCls();
+}
+function fillCls() {
+  const g = Number($('grade').value);
+  $('cls').innerHTML = '<option value="">고르기</option>' + classes.filter((c) => Math.floor(c / 100) === g).map((c) => `<option value="${c}">${c % 100}반</option>`).join('');
+}
+$('grade').onchange = fillCls;
 $('loginForm').onsubmit = async (e) => {
   e.preventDefault();
   $('loginMsg').textContent = '';
   try {
-    const r = await api('/login', { no: $('no').value.trim(), pin: $('pin').value.trim() });
-    store.set('token', r.token); store.set('no', r.no);
+    const r = await api('/login', { class_id: Number($('cls').value), no: $('no').value.trim(), pin: $('pin').value.trim() });
+    store.set('token', r.token); store.set('who', `${Math.floor(r.class_id / 100)}학년 ${r.class_id % 100}반 ${r.no}번`);
     loadList();
   } catch (err) { $('loginMsg').textContent = err.message; }
 };
@@ -101,7 +115,7 @@ function renderQuestion() {
         ? `<div class="choices" role="radiogroup">${q.choices.map((c, i) => `<button type="button" class="choice" role="radio" aria-checked="false" data-i="${i + 1}">${esc(c)}</button>`).join('')}</div>`
         : q.units
         ? `<div class="answer-row multi">${q.units.map((u, i) => `<input class="ans-part" type="text" inputmode="decimal" autocomplete="off" aria-label="답 ${i + 1}">${u ? `<span class="unit">${esc(u)}</span>` : ''}`).join('')}</div>`
-        : `<div class="answer-row"><input id="ans" type="text" inputmode="${q.numeric ? 'decimal' : 'text'}" autocomplete="off" aria-label="답">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}</div>`}
+        : `<div class="answer-row"><input id="ans" type="text" inputmode="${q.numeric ? 'decimal' : 'text'}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="답">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}</div>`}
       <button class="btn primary submit" type="submit">답 내기</button>
       <div class="msg" id="ansMsg" role="alert"></div>
     </form>
@@ -156,4 +170,4 @@ function renderFinish(status, prep) {
 }
 
 // 시작
-if (store.get('token')) loadList(); else show('vLogin');
+if (store.get('token')) loadList(); else { show('vLogin'); loadClasses(); }

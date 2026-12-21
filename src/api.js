@@ -53,6 +53,7 @@ export async function handle({ request, env, params }) {
     const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
     const q = new URL(request.url).searchParams;
 
+    if (path === '/classes') return await classList(env);
     if (path === '/login') return await studentLogin(env, body);
     if (path === '/teacher/login') {
       const pw = String(body.password || '');
@@ -102,9 +103,23 @@ export async function handle({ request, env, params }) {
 }
 
 // ───────── 학생 ─────────
-async function studentLogin(env, { no, pin }) {
-  no = Number(no); pin = String(pin || '');
-  if (!Number.isInteger(no) || no < 1) return fail('번호를 확인');
+// 학급 번호: 학년*100+반 (2학년 9반 = 209). 학생 번호: 학급*100+번호 (20905)
+const classOf = (sid) => Math.floor(sid / 100);
+const classRange = (c) => (c ? [c * 100, c * 100 + 99] : [0, 99999999]);
+const validClass = (c) => Number.isInteger(c) && c >= 101 && c <= 699 && c % 100 >= 1;
+
+// 로그인 화면의 학급 고르기 목록 (학급 이름만. 로그인 전이라 다른 정보는 주지 않음)
+async function classList(env) {
+  try { return json({ classes: (await env.DB.prepare('SELECT id FROM classes ORDER BY id').all()).results.map((c) => c.id) }); }
+  catch { return json({ classes: [] }); }
+}
+
+async function studentLogin(env, { class_id, no, pin }) {
+  const cid = Number(class_id), num = Number(no);
+  pin = String(pin || '');
+  if (!validClass(cid)) return fail('반을 고르기');
+  if (!Number.isInteger(num) || num < 1 || num > 99) return fail('번호를 확인');
+  no = cid * 100 + num;
   if (!/^\d{4}$/.test(pin)) return fail('비밀번호는 숫자 4자리');
   const s = await env.DB.prepare('SELECT * FROM students WHERE id=?').bind(no).first();
   if (!s) return fail('등록되지 않은 번호. 선생님께 말하기.', 404);
@@ -119,25 +134,21 @@ async function studentLogin(env, { no, pin }) {
     await env.DB.prepare('UPDATE students SET fails=fails+1 WHERE id=?').bind(no).run();
     return fail('비밀번호가 다름', 401);
   } else if (s.fails) await env.DB.prepare('UPDATE students SET fails=0 WHERE id=?').bind(no).run();
-  return json({ token: await makeToken(env, 's' + no, 8), no, first });
+  return json({ token: await makeToken(env, 's' + no, 8), class_id: cid, no: num, first });
 }
 
-// 우리 반 학년 ('1'~'6', 없으면 '' = 전체). 설정 표가 아직 없으면 전체로 봄
-async function getGrade(db) {
-  try { return (await db.prepare("SELECT v FROM settings WHERE k='grade'").first())?.v || ''; } catch { return ''; }
-}
 const inGrade = (u, g) => !g || String(u.grade || '').startsWith(g + '학년');
 
 async function studentLessons(env, sid) {
-  const db = env.DB;
+  const db = env.DB, cid = classOf(sid);
   const [units, lessons, types, prog] = await Promise.all([
     db.prepare('SELECT * FROM units ORDER BY ord, id').all(),
-    db.prepare('SELECT * FROM lessons WHERE open=1 ORDER BY unit_id, no').all(),
-    db.prepare('SELECT t.* FROM types t JOIN lessons l ON l.id=t.lesson_id WHERE l.open=1 ORDER BY t.lesson_id, t.ord').all(),
+    db.prepare('SELECT l.* FROM lesson_open o JOIN lessons l ON l.id=o.lesson_id WHERE o.class_id=? ORDER BY l.unit_id, l.no').bind(cid).all(),
+    db.prepare('SELECT t.* FROM lesson_open o JOIN types t ON t.lesson_id=o.lesson_id WHERE o.class_id=? ORDER BY t.lesson_id, t.ord').bind(cid).all(),
     db.prepare('SELECT type_id, status, count FROM progress WHERE student_id=?').bind(sid).all(),
   ]);
   const pm = Object.fromEntries(prog.results.map((p) => [p.type_id, p]));
-  const g = await getGrade(db);
+  const g = String(Math.floor(cid / 100)); // 학생의 학년
   const out = units.results
     .filter((u) => inGrade(u, g))
     .map((u) => ({
@@ -199,7 +210,7 @@ const prepOf = async (db, p) => {
 
 async function nextQuestion(env, sid, typeId) {
   const db = env.DB;
-  const type = await db.prepare('SELECT t.*, l.open, l.title AS lesson_title FROM types t JOIN lessons l ON l.id=t.lesson_id WHERE t.id=?').bind(typeId).first();
+  const type = await db.prepare('SELECT t.*, l.title AS lesson_title, (SELECT 1 FROM lesson_open o WHERE o.lesson_id=l.id AND o.class_id=?) AS open FROM types t JOIN lessons l ON l.id=t.lesson_id WHERE t.id=?').bind(classOf(sid), typeId).first();
   if (!type) return fail('없는 유형', 404);
   if (!type.open) {
     // 잠긴 차시라도, 선수학습 결손으로 안내받은 유형은 풀 수 있음
@@ -236,7 +247,7 @@ async function nextQuestion(env, sid, typeId) {
     const preItems = (await db.prepare('SELECT * FROM items WHERE type_id=?').bind(p.pre_type).all()).results.map(parseItem);
     const lv = startLevel([...new Set(preItems.map((i) => i.level))]);
     // 기본 단계에 안 본 문항이 없으면 하 → 상 단계의 안 본 문항을 씀 (같은 문제 반복 방지)
-    const order = [lv, '하', '중', '상'].filter((x, k, arr) => arr.indexOf(x) === k);
+    const order = [lv, 1, 2, 3].filter((x, k, arr) => arr.indexOf(x) === k);
     const freshAt = order.map((x) => preItems.filter((i) => i.level === x && !seen.has(i.id))).find((list) => list.length);
     item = freshAt ? pick(freshAt) : pick(preItems.filter((i) => i.level === lv));
   } else {
@@ -353,14 +364,16 @@ const TEACHER = {
     return json({ ok: true });
   },
 
-  async units(env) {
-    const db = env.DB;
-    const [u, l, t, i, s] = await Promise.all([
+  async units(env, _b, q) {
+    const db = env.DB, [lo, hi] = classRange(Number(q.get('class')) || 0);
+    const [c, o, u, l, t, i, s] = await Promise.all([
+      db.prepare('SELECT id, size FROM classes ORDER BY id').all(),
+      db.prepare('SELECT * FROM lesson_open ORDER BY class_id').all(),
       db.prepare('SELECT * FROM units ORDER BY ord, id').all(),
       db.prepare('SELECT * FROM lessons ORDER BY unit_id, no').all(),
       db.prepare('SELECT t.*, (SELECT COUNT(*) FROM items i WHERE i.type_id=t.id) AS n FROM types t ORDER BY lesson_id, ord').all(),
       db.prepare('SELECT COUNT(*) AS n FROM items').first(),
-      db.prepare('SELECT id, pin_hash IS NOT NULL AS has_pin, fails FROM students ORDER BY id').all(),
+      db.prepare('SELECT id, pin_hash IS NOT NULL AS has_pin, fails FROM students WHERE id BETWEEN ? AND ? ORDER BY id').bind(lo, hi).all(),
     ]);
     const find = (ref) => t.results.find((z) => (z.key === ref.type || z.title === ref.type) && l.results.find((y) => y.id === z.lesson_id)?.unit_id === ref.unit);
     for (const z of t.results) {
@@ -371,9 +384,9 @@ const TEACHER = {
     return json({
       units: u.results.map((x) => ({
         ...x, standards: JSON.parse(x.standards || '[]'),
-        lessons: l.results.filter((y) => y.unit_id === x.id).map((y) => ({ ...y, types: t.results.filter((z) => z.lesson_id === y.id) })),
+        lessons: l.results.filter((y) => y.unit_id === x.id).map((y) => ({ ...y, open_classes: o.results.filter((z) => z.lesson_id === y.id).map((z) => z.class_id), types: t.results.filter((z) => z.lesson_id === y.id) })),
       })),
-      item_count: i.n, students: s.results, rules: RULES, class_grade: await getGrade(db),
+      item_count: i.n, students: q.get('class') ? s.results : [], classes: c.results, rules: RULES,
     });
   },
 
@@ -389,36 +402,27 @@ const TEACHER = {
     if (existed) await deleteUnit(db, u.id);
     await db.prepare('INSERT INTO units (id,subject,grade,title,standards,ord) VALUES (?,?,?,?,?,?)')
       .bind(u.id, u.subject || '', u.grade || '', u.title, JSON.stringify(u.standards || []), Number(u.order) || 0).run();
-    for (const [li, L] of data.lessons.entries()) {
-      const lr = await db.prepare('INSERT INTO lessons (unit_id,no,title,open) VALUES (?,?,?,0)').bind(u.id, Number(L.no) || li + 1, L.title).run();
-      for (const [ti, T] of L.types.entries()) {
-        const tr = await db.prepare('INSERT INTO types (lesson_id,ord,title,key,prereq) VALUES (?,?,?,?,?)')
-          .bind(lr.meta.last_row_id, ti + 1, T.title, T.key || null, JSON.stringify(T.prereq || [])).run();
-        const stmts = T.items.map((it) => {
-          const { level, kind, ...rest } = it;
-          return db.prepare('INSERT INTO items (type_id,level,kind,body) VALUES (?,?,?,?)').bind(tr.meta.last_row_id, LEVEL_NUM[level], kind, JSON.stringify(rest));
-        });
-        for (let k = 0; k < stmts.length; k += 50) await db.batch(stmts.slice(k, k + 50));
-      }
-    }
+    // 한 번에 묶어 넣기 (문항 수가 많아도 DB 요청 수가 늘지 않게 JSON 하나로 보냄)
+    await db.prepare(`INSERT INTO lessons (unit_id,no,title,open) SELECT ?, value->>'no', value->>'title', 0 FROM json_each(?) ORDER BY key`)
+      .bind(u.id, JSON.stringify(data.lessons.map((L, li) => ({ no: Number(L.no) || li + 1, title: L.title })))).run();
+    const lids = (await db.prepare('SELECT id FROM lessons WHERE unit_id=? ORDER BY id').bind(u.id).all()).results.map((r) => r.id);
+    const flat = data.lessons.flatMap((L, li) => L.types.map((T, ti) => ({ T, lesson: lids[li], ord: ti + 1 })));
+    await db.prepare(`INSERT INTO types (lesson_id,ord,title,key,prereq)
+        SELECT value->>'l', value->>'o', value->>'t', value->>'k', value->>'p' FROM json_each(?) ORDER BY key`)
+      .bind(JSON.stringify(flat.map(({ T, lesson, ord }) => ({ l: lesson, o: ord, t: T.title, k: T.key || null, p: JSON.stringify(T.prereq || []) })))).run();
+    const tids = (await db.prepare('SELECT t.id FROM types t JOIN lessons l ON l.id=t.lesson_id WHERE l.unit_id=? ORDER BY t.id').bind(u.id).all()).results.map((r) => r.id);
+    const rows = flat.flatMap(({ T }, k) => T.items.map(({ level, kind, ...rest }) => ({ t: tids[k], v: LEVEL_NUM[level], k: kind, b: JSON.stringify(rest) })));
+    for (let k = 0; k < rows.length; k += 200)
+      await db.prepare(`INSERT INTO items (type_id,level,kind,body) SELECT value->>'t', value->>'v', value->>'k', value->>'b' FROM json_each(?) ORDER BY key`)
+        .bind(JSON.stringify(rows.slice(k, k + 200))).run();
     // 선수 유형으로 적었지만 아직 등록되지 않은 것 (오류는 아님: 그 단원을 올리면 자동으로 연결됨)
-    const missing = new Set();
-    for (const L of data.lessons) for (const T of L.types) {
-      const refs = [...(T.prereq || []), ...T.items.flatMap((it) => (it.mistakes || []).map((m) => m.prereq).filter(Boolean))];
-      for (const ref of refs) if (!(await resolveRef(db, ref))) missing.add(`${ref.unit} / ${ref.type}`);
-    }
+    const missing = new Set(), refs = new Map();
+    for (const L of data.lessons) for (const T of L.types)
+      for (const ref of [...(T.prereq || []), ...T.items.flatMap((it) => (it.mistakes || []).map((m) => m.prereq).filter(Boolean))]) refs.set(`${ref.unit} / ${ref.type}`, ref);
+    for (const [name, ref] of refs) if (!(await resolveRef(db, ref))) missing.add(name);
     let warnings = [];
     try { warnings = sampleWarnings(data).slice(0, 12); } catch { /* 확인 실패는 무시 */ }
     return json({ ok: true, unit: u.id, lessons: data.lessons.length, items: count, replaced: !!existed, missing: [...missing], warnings });
-  },
-
-  // 우리 반 학년 정하기: 학생 화면에는 이 학년 단원의 열린 차시만 보임 (선수 유형 준비 문제는 학년과 상관없이 나감)
-  async 'set-grade'(env, { grade }) {
-    const g = String(grade ?? '');
-    if (!/^[1-6]?$/.test(g)) return fail('학년은 1~6 또는 전체');
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)').run();
-    await env.DB.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES ('grade', ?)").bind(g).run();
-    return json({ ok: true, grade: g });
   },
 
   // 예시 단원 넣기 (3학년 1학기 1. 덧셈과 뺄셈). 이미 있으면 그대로 둠
@@ -437,23 +441,33 @@ const TEACHER = {
     return json({ ok: true });
   },
 
-  // 차시 열기/잠금
-  async 'lesson-open'(env, { lesson_id, open }) {
-    await env.DB.prepare('UPDATE lessons SET open=? WHERE id=?').bind(open ? 1 : 0, Number(lesson_id)).run();
+  // 차시 열기/잠금: 고른 학급들에 고른 차시들을 한꺼번에
+  async 'lesson-open'(env, { lesson_ids, class_ids, open }) {
+    const L = JSON.stringify([].concat(lesson_ids || []).map(Number)), C = JSON.stringify([].concat(class_ids || []).map(Number));
+    await env.DB.prepare(open
+      ? 'INSERT OR IGNORE INTO lesson_open (lesson_id, class_id) SELECT a.value, b.value FROM json_each(?) a, json_each(?) b'
+      : 'DELETE FROM lesson_open WHERE lesson_id IN (SELECT value FROM json_each(?)) AND class_id IN (SELECT value FROM json_each(?))').bind(L, C).run();
     return json({ ok: true });
   },
 
-  // 학생 수 맞추기 (1번~count번). 줄이면 뒤 번호 학생과 그 기록이 지워짐.
-  async roster(env, { count }) {
-    count = Number(count);
-    if (!Number.isInteger(count) || count < 0 || count > 200) return fail('학생 수는 0~200');
-    const db = env.DB;
-    const stmts = [];
-    for (let n = 1; n <= count; n++) stmts.push(db.prepare('INSERT OR IGNORE INTO students (id) VALUES (?)').bind(n));
-    stmts.push(db.prepare('DELETE FROM responses WHERE student_id>?').bind(count));
-    stmts.push(db.prepare('DELETE FROM progress WHERE student_id>?').bind(count));
-    stmts.push(db.prepare('DELETE FROM students WHERE id>?').bind(count));
-    for (let k = 0; k < stmts.length; k += 50) await db.batch(stmts.slice(k, k + 50));
+  // 학급 만들기·학생 수 바꾸기: list = [{id: 209, size: 30}]. size 0 이면 학급 삭제. 줄이면 뒤 번호 학생과 그 기록이 지워짐.
+  async 'set-classes'(env, { list }) {
+    list = (Array.isArray(list) ? list : []).map((x) => ({ id: Number(x.id), size: Number(x.size) }));
+    if (!list.length || list.length > 60) return fail('학급을 1~60개 적기');
+    if (list.some((x) => !validClass(x.id))) return fail('학년은 1~6, 반은 1~99');
+    if (list.some((x) => !Number.isInteger(x.size) || x.size < 0 || x.size > 60)) return fail('한 반 학생 수는 0~60');
+    const db = env.DB, J = JSON.stringify(list);
+    const over = `(SELECT s.id FROM students s JOIN json_each(?) j ON s.id BETWEEN (j.value->>'id')*100+(j.value->>'size')+1 AND (j.value->>'id')*100+99)`;
+    await db.batch([
+      db.prepare(`DELETE FROM responses WHERE student_id IN ${over}`).bind(J),
+      db.prepare(`DELETE FROM progress WHERE student_id IN ${over}`).bind(J),
+      db.prepare(`DELETE FROM students WHERE id IN ${over}`).bind(J),
+      db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<60)
+        INSERT OR IGNORE INTO students (id) SELECT (j.value->>'id')*100+n.i FROM json_each(?) j JOIN n ON n.i<=(j.value->>'size')`).bind(J),
+      db.prepare(`INSERT OR REPLACE INTO classes (id, size) SELECT value->>'id', value->>'size' FROM json_each(?) WHERE (value->>'size')>0`).bind(J),
+      db.prepare(`DELETE FROM classes WHERE id IN (SELECT value->>'id' FROM json_each(?) WHERE (value->>'size')=0)`).bind(J),
+      db.prepare('DELETE FROM lesson_open WHERE class_id NOT IN (SELECT id FROM classes)'),
+    ]);
     return json({ ok: true });
   },
 
@@ -475,53 +489,70 @@ const TEACHER = {
 
   // 차시 현황: 학생 × 유형 풀이 경로
   async overview(env, _b, q) {
-    const db = env.DB, lid = Number(q.get('lesson_id'));
+    const db = env.DB, lid = Number(q.get('lesson_id')), [lo, hi] = classRange(Number(q.get('class')) || 0);
     const [types, students, prog, resp] = await Promise.all([
       db.prepare('SELECT * FROM types WHERE lesson_id=? ORDER BY ord').bind(lid).all(),
-      db.prepare('SELECT id FROM students ORDER BY id').all(),
-      db.prepare('SELECT p.* FROM progress p JOIN types t ON t.id=p.type_id WHERE t.lesson_id=?').bind(lid).all(),
+      db.prepare('SELECT id FROM students WHERE id BETWEEN ? AND ? ORDER BY id').bind(lo, hi).all(),
+      db.prepare('SELECT p.* FROM progress p JOIN types t ON t.id=p.type_id WHERE t.lesson_id=? AND p.student_id BETWEEN ? AND ?').bind(lid, lo, hi).all(),
       db.prepare(`SELECT r.id, r.student_id, r.type_id, r.level, r.is_twin, r.pre, r.correct, r.tag, r.prompt, r.figure, r.answer, r.correct_answer, r.answered_at
-                  FROM responses r JOIN types t ON t.id=r.type_id WHERE t.lesson_id=? AND r.correct IS NOT NULL ORDER BY r.id`).bind(lid).all(),
+                  FROM responses r JOIN types t ON t.id=r.type_id WHERE t.lesson_id=? AND r.student_id BETWEEN ? AND ? AND r.correct IS NOT NULL ORDER BY r.id`).bind(lid, lo, hi).all(),
     ]);
     const names = Object.fromEntries((await db.prepare('SELECT id, title FROM types').all()).results.map((t) => [t.id, t.title]));
     for (const p of prog.results) p.pre_title = p.pre_type ? names[p.pre_type] || '' : '';
     return json({ types: types.results, students: students.results.map((s) => s.id), progress: prog.results, responses: resp.results, level_name: LEVEL_NAME });
   },
 
+  // 전체 학급 보기: 한 차시의 반별 요약
+  async 'class-summary'(env, _b, q) {
+    const db = env.DB, lid = Number(q.get('lesson_id'));
+    const T = '(SELECT id FROM types WHERE lesson_id=?)';
+    const [c, p, r, o] = await Promise.all([
+      db.prepare('SELECT id, size FROM classes ORDER BY id').all(),
+      db.prepare(`SELECT s/100 AS c, COUNT(*) AS started, SUM(done>=(SELECT COUNT(*) FROM types WHERE lesson_id=?)) AS done, SUM(help>0) AS help
+                  FROM (SELECT student_id AS s, SUM(status='done') AS done, SUM(status='help') AS help FROM progress WHERE type_id IN ${T} GROUP BY student_id) GROUP BY c`).bind(lid, lid).all(),
+      db.prepare(`SELECT student_id/100 AS c, COUNT(*) AS n, SUM(correct) AS ok FROM responses WHERE type_id IN ${T} AND correct IS NOT NULL AND is_twin=0 AND pre=0 GROUP BY c`).bind(lid).all(),
+      db.prepare('SELECT class_id FROM lesson_open WHERE lesson_id=?').bind(lid).all(),
+    ]);
+    const by = (rows) => Object.fromEntries(rows.results.map((x) => [x.c, x]));
+    const pm = by(p), rm = by(r), open = new Set(o.results.map((x) => x.class_id));
+    return json({ classes: c.results.map((x) => ({ ...x, open: open.has(x.id), started: pm[x.id]?.started || 0, done: pm[x.id]?.done || 0, help: pm[x.id]?.help || 0, n: rm[x.id]?.n || 0, ok: rm[x.id]?.ok || 0 })) });
+  },
+
   // 문항별 정답률, 쌍둥이 재도전 결과, 오개념 꼬리표 집계
   async items(env, _b, q) {
-    const db = env.DB, lid = Number(q.get('lesson_id'));
+    const db = env.DB, lid = Number(q.get('lesson_id')), [lo, hi] = classRange(Number(q.get('class')) || 0);
     const [items, stats, tags] = await Promise.all([
       db.prepare(`SELECT i.id, i.level, i.kind, i.body, t.title AS type_title, t.ord FROM items i JOIN types t ON t.id=i.type_id
                   WHERE t.lesson_id=? ORDER BY t.ord, i.level, i.id`).bind(lid).all(),
       db.prepare(`SELECT r.item_id, r.is_twin, COUNT(*) AS n, SUM(r.correct) AS ok FROM responses r JOIN types t ON t.id=r.type_id
-                  WHERE t.lesson_id=? AND r.correct IS NOT NULL AND r.pre=0 GROUP BY r.item_id, r.is_twin`).bind(lid).all(),
+                  WHERE t.lesson_id=? AND r.correct IS NOT NULL AND r.pre=0 AND r.student_id BETWEEN ? AND ? GROUP BY r.item_id, r.is_twin`).bind(lid, lo, hi).all(),
       db.prepare(`SELECT r.tag, t.title AS type_title, COUNT(*) AS n, COUNT(DISTINCT r.student_id) AS students FROM responses r JOIN types t ON t.id=r.type_id
-                  WHERE t.lesson_id=? AND r.correct=0 AND r.pre=0 AND r.tag<>'' GROUP BY r.tag, t.title ORDER BY n DESC`).bind(lid).all(),
+                  WHERE t.lesson_id=? AND r.correct=0 AND r.pre=0 AND r.tag<>'' AND r.student_id BETWEEN ? AND ? GROUP BY r.tag, t.title ORDER BY n DESC`).bind(lid, lo, hi).all(),
     ]);
     const sm = {};
     for (const s of stats.results) (sm[s.item_id] ||= {})[s.is_twin ? 'twin' : 'first'] = { n: s.n, ok: s.ok };
     return json({
       items: items.results.map((i) => ({
         id: i.id, level: LEVEL_NAME[i.level], kind: i.kind, type_title: i.type_title,
-        question: JSON.parse(i.body).question, first: sm[i.id]?.first || { n: 0, ok: 0 }, twin: sm[i.id]?.twin || { n: 0, ok: 0 },
+        question: JSON.parse(i.body).question, figure: ['blocks', 'code', 'flow'].includes(JSON.parse(i.body).figure?.type) ? JSON.parse(i.body).figure : null, first: sm[i.id]?.first || { n: 0, ok: 0 }, twin: sm[i.id]?.twin || { n: 0, ok: 0 },
       })),
       tags: tags.results,
     });
   },
 
   // 응답 기록 전체 내려받기 (엑셀에서 열리는 CSV)
-  async export(env) {
+  async export(env, _b, q) {
+    const [lo, hi] = classRange(Number(q.get('class')) || 0);
     const rows = (await env.DB.prepare(
       `SELECT r.student_id, u.title AS unit, l.no, l.title AS lesson, t.title AS type, r.level, r.is_twin, r.pre, r.prompt,
               r.correct_answer, r.answer, r.correct, r.tag, r.answered_at
        FROM responses r JOIN types t ON t.id=r.type_id JOIN lessons l ON l.id=t.lesson_id JOIN units u ON u.id=l.unit_id
-       WHERE r.correct IS NOT NULL ORDER BY r.id`
-    ).all()).results;
+       WHERE r.correct IS NOT NULL AND r.student_id BETWEEN ? AND ? ORDER BY r.id`
+    ).bind(lo, hi).all()).results;
     const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const kst = (iso) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ') : '');
-    const lines = [['번호', '단원', '차시', '차시명', '유형', '단계', '구분', '문제', '정답', '학생 답', '정오', '오개념', '시각'].map(cell).join(',')];
-    for (const r of rows) lines.push([r.student_id, r.unit, r.no, r.lesson, r.type, r.pre ? '준비' : LEVEL_NAME[r.level], r.pre ? '준비 문제' : r.is_twin ? '쌍둥이' : '', r.prompt,
+    const lines = [['학년', '반', '번호', '단원', '차시', '차시명', '유형', '단계', '구분', '문제', '정답', '학생 답', '정오', '오개념', '시각'].map(cell).join(',')];
+    for (const r of rows) lines.push([Math.floor(r.student_id / 10000), Math.floor(r.student_id / 100) % 100, r.student_id % 100, r.unit, r.no, r.lesson, r.type, r.pre ? '준비' : LEVEL_NAME[r.level], r.pre ? '준비 문제' : r.is_twin ? '쌍둥이' : '', r.prompt,
       r.correct_answer, r.answer, r.correct ? 'O' : 'X', r.tag, kst(r.answered_at)].map(cell).join(','));
     return new Response('﻿' + lines.join('\r\n'), {
       headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="responses.csv"' },
@@ -535,6 +566,7 @@ async function deleteUnit(db, id) {
     db.prepare(`DELETE FROM responses WHERE type_id IN ${sub}`).bind(id),
     db.prepare(`DELETE FROM progress WHERE type_id IN ${sub}`).bind(id),
     db.prepare(`DELETE FROM items WHERE type_id IN ${sub}`).bind(id),
+    db.prepare('DELETE FROM lesson_open WHERE lesson_id IN (SELECT id FROM lessons WHERE unit_id=?)').bind(id),
     db.prepare('DELETE FROM types WHERE lesson_id IN (SELECT id FROM lessons WHERE unit_id=?)').bind(id),
     db.prepare('DELETE FROM lessons WHERE unit_id=?').bind(id),
     db.prepare('DELETE FROM units WHERE id=?').bind(id),

@@ -76,7 +76,7 @@ function sampleVars(body) {
   throw new Error('조건(where)에 맞는 숫자를 찾지 못함: ' + body.question);
 }
 
-export const FIGURE_TYPES = ['clock', 'ruler', 'shapes', 'rect', 'fraction', 'table', 'dotgraph', 'bargraph', 'sequence', 'objects', 'groups', 'baseten', 'numberline', 'compare', 'circle', 'circles', 'pictograph', 'linegraph', 'band', 'pie', 'polymove'];
+export const FIGURE_TYPES = ['clock', 'ruler', 'shapes', 'rect', 'fraction', 'table', 'dotgraph', 'bargraph', 'sequence', 'objects', 'groups', 'baseten', 'numberline', 'compare', 'circle', 'circles', 'pictograph', 'linegraph', 'band', 'pie', 'polymove', 'code', 'blocks', 'flow'];
 // 문항의 figure(그림 정보) 안에서 "=식" 은 숫자로 계산하고, 글자 안의 {변수}는 값으로 바꾼다.
 export function resolveFigure(fig, vars = {}) {
   if (fig === null || fig === undefined) return null;
@@ -132,6 +132,9 @@ const same = (a, b) => {
   return x !== null && y !== null ? Math.abs(x - y) < 1e-9 : norm(a) === norm(b);
 };
 
+// 코드 채점(match: "code"): 대소문자를 구분하고, 따옴표 종류와 기호 둘레의 띄어쓰기만 무시
+const normCode = (s) => String(s ?? '').replace(/[‘’“”"]/g, "'").trim().replace(/\s+/g, ' ').replace(/ ?([^\p{L}\p{N}_ ]) ?/gu, '$1');
+
 // 채점. 돌려주는 값: {correct, answerText(기록용 학생 답), tag(오개념 꼬리표)}
 export function grade(item, resp, answer) {
   const b = item.body;
@@ -159,8 +162,9 @@ export function grade(item, resp, answer) {
     return { correct, answerText: multi ? got.join(' ; ') : String(answer).trim(), tag };
   }
   const ans = Array.isArray(b.answer) ? b.answer : [b.answer];
-  const correct = ans.some((a) => same(answer, a));
-  const mk = (b.mistakes || []).find((m) => m.answer !== undefined && same(answer, m.answer));
+  const eq = b.match === 'code' ? (x, y) => normCode(x) === normCode(y) : same;
+  const correct = ans.some((a) => eq(answer, a));
+  const mk = (b.mistakes || []).find((m) => m.answer !== undefined && eq(answer, m.answer));
   return { correct, answerText: String(answer).trim(), tag: correct ? '' : mk?.tag || '' };
 }
 
@@ -190,6 +194,7 @@ export function validateUnitFile(data) {
         count++;
         if (!LEVEL_NUM[it.level]) errs.push(`${w}: level 은 "하" "중" "상" 중 하나`);
         if (!it.question) errs.push(`${w}: question 없음`);
+        if (it.match !== undefined && it.match !== 'code') errs.push(`${w}: match 는 "code" 만 가능`);
         if (it.figure !== undefined) {
           if (!it.figure || !FIGURE_TYPES.includes(it.figure.type)) errs.push(`${w}: figure.type 은 ${FIGURE_TYPES.join(', ')} 중 하나`);
           else if (it.kind === 'fixed') { try { resolveFigure(it.figure, {}); } catch (e) { errs.push(`${w}: figure 오류 - ${e.message}`); } }
